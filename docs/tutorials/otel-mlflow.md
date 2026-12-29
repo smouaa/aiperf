@@ -221,10 +221,10 @@ When a run is a **sweep or search variation**, AIPerf names it after the dimensi
 - a `prefill_concurrency` sweep is named `PrefillConcurrency=N` (by the dimension that actually varied, not the fixed total concurrency);
 - an adaptive (BO) search, whose planner can re-propose a coordinate, appends the unique iteration label (`Concurrency=64 [search_iter_0009]`);
 - a scenario sweep (no per-dimension `values:`) is named by its scenario label;
-- repeated trials of one variation append the trial index (`Concurrency=4 (trial 2)`);
+- when a sweep runs more than one trial per variation (`--num-profile-runs`), every trial appends its 1-based index (`Concurrency=4 (trial 1)`, `Concurrency=4 (trial 2)`), matching the `trial_NNNN` artifact directories;
 - any future sweep dimension names itself automatically with no code change.
 
-A **non-sweep** single run has no variation, so it keeps its configured `--mlflow-run-name` (or MLflow's auto-generated name). Note the two invocations above are single-value runs (no sweep), so each keeps its `--mlflow-run-name`. When a run *is* a sweep variation, the derived per-variation name takes priority over `--mlflow-run-name` (which is identical for every variation and would collide); AIPerf logs a warning when it overrides an explicitly configured name.
+A **non-sweep** run keeps its configured `--mlflow-run-name` (or MLflow's auto-generated name), including each run of a non-sweep `--num-profile-runs` benchmark. Note the two invocations above are single-value runs (no sweep), so each keeps its `--mlflow-run-name`. When a run *is* a sweep variation, the derived per-variation name takes priority over `--mlflow-run-name` (which is identical for every variation and would collide); AIPerf logs a warning on the console when it overrides an explicitly configured name.
 
 ## Attach Plots
 

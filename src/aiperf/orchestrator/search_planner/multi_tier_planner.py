@@ -30,7 +30,11 @@ from typing import TYPE_CHECKING, Any
 from aiperf.common.environment import Environment
 from aiperf.common.finite import is_finite_value
 from aiperf.config.config import BenchmarkConfig
-from aiperf.config.sweep import AdaptiveSearchSweep, SweepVariation
+from aiperf.config.sweep import (
+    SEARCH_ITER_LABEL_PREFIX,
+    AdaptiveSearchSweep,
+    SweepVariation,
+)
 from aiperf.config.sweep.adaptive import SLAFilter, SLOTier
 from aiperf.orchestrator.search_planner._shared_warmup import mutate_base
 from aiperf.orchestrator.search_planner._sla_helpers import (
@@ -185,7 +189,7 @@ class MultiTierPlanner(SearchPlanner):
         )
         variation = SweepVariation(
             index=self._iter,
-            label=f"search_iter_{self._iter:04d}",
+            label=f"{SEARCH_ITER_LABEL_PREFIX}{self._iter:04d}",
             values={self._dim.path: value},
         )
         return bench_cfg, variation

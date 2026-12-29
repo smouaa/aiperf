@@ -17,6 +17,11 @@ from aiperf.common.optional_dependencies import mlflow_dependency_message
 from aiperf.common.redact import redact_cli_command, redact_url
 from aiperf.config.mlflow import MLflowDefaults
 from aiperf.config.phases import get_phase_rate
+from aiperf.config.sweep import (
+    BASE_VARIATION_LABEL,
+    SEARCH_ITER_LABEL_PREFIX,
+    _is_nested_override,
+)
 from aiperf.exporters.exporter_config import ExporterConfig, FileExportInfo
 from aiperf.exporters.mlflow_metadata import (
     MLflowExportMetadata,
@@ -158,6 +163,11 @@ class MLflowDataExporter(AIPerfLoggerMixin):
         from aiperf.common.environment import Environment
         from aiperf.exporters.mlflow_export_subprocess import export_with_timeout
 
+        # The export runs in a spawn subprocess whose logs never reach the
+        # user, so the override warning has to be emitted here.
+        sweep_name = self._derive_sweep_child_name()
+        if sweep_name:
+            self._warn_if_run_name_overridden(sweep_name)
         await export_with_timeout(
             exporter_config=self._exporter_config,
             export_timeout=Environment.MLFLOW.EXPORT_TIMEOUT_SECONDS,
@@ -307,7 +317,6 @@ class MLflowDataExporter(AIPerfLoggerMixin):
             # are exactly the runs that need distinguishing.
             sweep_name = self._derive_sweep_child_name()
             if sweep_name:
-                self._warn_if_run_name_overridden(sweep_name)
                 try:
                     client.update_run(existing_live_run_id, name=sweep_name)
                     _renamed_live_run_name = sweep_name
@@ -327,8 +336,6 @@ class MLflowDataExporter(AIPerfLoggerMixin):
             # Falls back to --mlflow-run-name, then an auto-generated name, for a
             # non-sweep single run.
             sweep_name = self._derive_sweep_child_name()
-            if sweep_name:
-                self._warn_if_run_name_overridden(sweep_name)
             new_run_name = (
                 sweep_name or self._run_name or self._derive_default_run_name()
             )
@@ -475,13 +482,15 @@ class MLflowDataExporter(AIPerfLoggerMixin):
         """
         run = self._exporter_config.run
         variation = getattr(run, "variation", None) if run is not None else None
-        if variation is None:
+        if variation is None or (
+            variation.label == BASE_VARIATION_LABEL and not variation.values
+        ):
             return None
 
         values = getattr(variation, "values", None) or {}
         label = getattr(variation, "label", "") or ""
 
-        if values and not self._has_nested_value(values):
+        if values and not _is_nested_override(values):
             base = ", ".join(
                 f"{self._prettify_dimension(key)}={value}"
                 for key, value in values.items()
@@ -489,7 +498,7 @@ class MLflowDataExporter(AIPerfLoggerMixin):
             # Adaptive search re-proposes coordinates, so a value-derived name can
             # recur; the per-iteration label disambiguates it the same way the
             # orchestrator's artifact tree does (uses variation.label for BO).
-            if self._is_search_iteration_label(label):
+            if label.startswith(SEARCH_ITER_LABEL_PREFIX):
                 base = f"{base} [{label}]"
         else:
             # Empty or nested (scenario) values -> fall back to the label.
@@ -498,29 +507,9 @@ class MLflowDataExporter(AIPerfLoggerMixin):
         if not base:
             return None
 
-        trial = getattr(run, "trial", 0) or 0
-        if trial:
-            base = f"{base} (trial {trial + 1})"
+        if run.trials > 1:
+            base = f"{base} (trial {run.trial + 1})"
         return base
-
-    @staticmethod
-    def _has_nested_value(values: dict[str, Any]) -> bool:
-        """True if any swept value is a nested dict/list (scenario override).
-
-        Mirrors ``SweepVariation._is_nested_override``: such values cannot form a
-        readable ``{dim}={value}`` name, so the caller falls back to the label.
-        """
-        return any(isinstance(v, (dict, list)) for v in values.values())
-
-    @staticmethod
-    def _is_search_iteration_label(label: str) -> bool:
-        """True for the ``search_iter_NNNN`` labels every search planner sets.
-
-        The value-derived name can repeat when an adaptive planner re-proposes a
-        point; this label is unique per iteration, so it is appended to keep the
-        two children distinct.
-        """
-        return label.startswith("search_iter_")
 
     def _warn_if_run_name_overridden(self, sweep_name: str) -> None:
         """Warn when an explicit --mlflow-run-name is superseded by the sweep name.

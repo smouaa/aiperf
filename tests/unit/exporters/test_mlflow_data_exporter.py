@@ -26,6 +26,7 @@ from aiperf.config import (
     MLflowConfig,
     SweepVariation,
 )
+from aiperf.config.sweep import BASE_VARIATION_LABEL, SEARCH_ITER_LABEL_PREFIX
 from aiperf.exporters.exporter_config import ExporterConfig
 from aiperf.exporters.mlflow_data_exporter import MLflowDataExporter
 from aiperf.plugin.enums import EndpointType
@@ -895,10 +896,52 @@ class TestMLflowDataExporter:
             "warning",
             lambda msg, *a, **k: warnings.append(msg % a if a else msg),
         )
-        await asyncio.to_thread(exporter._export_sync)
+        # The export body runs in a spawn subprocess whose logs never reach the
+        # user, so the warning must come from export() itself, in the parent.
+        spawned: list[ExporterConfig] = []
 
-        assert state["run_names"] == ["Concurrency=8"]
+        async def _fake_export_with_timeout(*, exporter_config, **_: Any) -> None:
+            spawned.append(exporter_config)
+
+        monkeypatch.setattr(
+            "aiperf.exporters.mlflow_export_subprocess.export_with_timeout",
+            _fake_export_with_timeout,
+        )
+        await exporter.export()
+
+        assert spawned == [config]
         assert any("overridden" in w and "my-sweep" in w for w in warnings)
+
+        await asyncio.to_thread(exporter._export_sync)
+        assert state["run_names"] == ["Concurrency=8"]
+
+    @pytest.mark.asyncio
+    async def test_non_sweep_multi_run_preserves_configured_name(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        sample_results: ProfileResults,
+    ) -> None:
+        """Review (debermudez R1): a non-sweep --num-profile-runs benchmark carries
+        the loader's base variation (label "base", empty values). It is not a sweep,
+        so MLflow must get the configured --mlflow-run-name, not "base"."""
+        _write_artifact(tmp_path / "profile_export_aiperf.json")
+        state = _install_fake_mlflow_modules(monkeypatch)
+        cfg = _make_mlflow_cfg(tmp_path, run_name="my-job")
+        run = BenchmarkRun(
+            benchmark_id="bench-multi-run",
+            cfg=cfg,
+            artifact_dir=cfg.artifacts.dir,
+            variation=SweepVariation(index=0, label=BASE_VARIATION_LABEL, values={}),
+            trial=1,
+            trials=3,
+        )
+        config = ExporterConfig(
+            results=sample_results, cfg=cfg, telemetry_results=None, run=run
+        )
+        await asyncio.to_thread(MLflowDataExporter(config)._export_sync)
+
+        assert state["run_names"] == ["my-job"]
 
     @pytest.mark.asyncio
     async def test_non_sweep_run_preserves_configured_name(
@@ -1261,24 +1304,54 @@ class TestSweepChildNaming:
             cfg,
             sample_results,
             variation_values={"phases.profiling.concurrency": 64},
-            label="search_iter_0009",
+            label=f"{SEARCH_ITER_LABEL_PREFIX}0009",
         )._derive_sweep_child_name()
-        assert name == "Concurrency=64 [search_iter_0009]"
+        assert name == f"Concurrency=64 [{SEARCH_ITER_LABEL_PREFIX}0009]"
 
-    def test_trial_disambiguates_repeated_variation(
+    def test_base_variation_returns_none(
         self, tmp_path: Path, sample_results: ProfileResults
     ) -> None:
-        """Review (debermudez): repeated trials reuse the same variation; the 1-based
-        trial index is appended so trial 2 of Concurrency=4 does not collide with
-        trial 1."""
+        """Review (debermudez R1): the loader's base variation for a non-sweep plan
+        is not a sweep variation, so the caller keeps --mlflow-run-name."""
+        cfg = _make_mlflow_cfg(tmp_path)
+        name = self._make_exporter(
+            cfg,
+            sample_results,
+            variation_values={},
+            label=BASE_VARIATION_LABEL,
+            trial=2,
+            trials=3,
+        )._derive_sweep_child_name()
+        assert name is None
+
+    @pytest.mark.parametrize(
+        ("trial", "trials", "expected"),
+        [
+            param(0, 3, "Concurrency=4 (trial 1)", id="first-of-three"),
+            param(1, 3, "Concurrency=4 (trial 2)", id="second-of-three"),
+            param(0, 1, "Concurrency=4", id="single-trial"),
+        ],
+    )  # fmt: skip
+    def test_trial_suffix_matches_planned_trials(
+        self,
+        tmp_path: Path,
+        sample_results: ProfileResults,
+        trial: int,
+        trials: int,
+        expected: str,
+    ) -> None:
+        """Review (debermudez R6): every trial of a multi-trial variation is
+        suffixed, matching the artifact tree's 1-based trial_NNNN, so trial 1 is
+        not left bare; a single-trial plan gets no suffix."""
         cfg = _make_mlflow_cfg(tmp_path)
         name = self._make_exporter(
             cfg,
             sample_results,
             variation_values={"phases.profiling.concurrency": 4},
-            trial=1,
+            trial=trial,
+            trials=trials,
         )._derive_sweep_child_name()
-        assert name == "Concurrency=4 (trial 2)"
+        assert name == expected
 
     @staticmethod
     def _make_exporter(
@@ -1288,6 +1361,7 @@ class TestSweepChildNaming:
         variation_values: dict[str, Any] | None = None,
         label: str = "v",
         trial: int = 0,
+        trials: int = 1,
     ) -> MLflowDataExporter:
         """Create an exporter for name-derivation tests.
 
@@ -1296,7 +1370,7 @@ class TestSweepChildNaming:
         derives the child name from it (falling back to `label` when values are
         empty/nested). `variation_values=None` -> no variation at all (a non-sweep
         single run), so the derivation returns None. `label`/`trial` mirror the
-        SweepVariation.label and BenchmarkRun.trial the orchestrator sets.
+        SweepVariation.label and BenchmarkRun.trial/trials the orchestrator sets.
         """
         run = None
         if variation_values is not None:
@@ -1305,6 +1379,7 @@ class TestSweepChildNaming:
                 cfg=cfg,
                 artifact_dir=cfg.artifacts.dir,
                 trial=trial,
+                trials=trials,
                 variation=SweepVariation(index=0, label=label, values=variation_values),
             )
         exporter_cfg = ExporterConfig(
