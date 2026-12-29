@@ -666,6 +666,13 @@ SweepConfig = Annotated[
 ]
 
 
+BASE_VARIATION_LABEL = "base"
+"""Label of the single variation a non-sweep plan carries (``values`` is empty)."""
+
+SEARCH_ITER_LABEL_PREFIX = "search_iter_"
+"""Prefix of the per-iteration labels adaptive search planners assign."""
+
+
 class SweepVariation(BaseConfig):
     """Metadata for a single sweep variation."""
 

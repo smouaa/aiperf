@@ -27,7 +27,12 @@ from pydantic import ValidationError
 
 from aiperf.common.finite import is_finite_value
 from aiperf.config.config import BenchmarkConfig
-from aiperf.config.sweep import AdaptiveSearchSweep, SweepVariation, _set_nested_value
+from aiperf.config.sweep import (
+    SEARCH_ITER_LABEL_PREFIX,
+    AdaptiveSearchSweep,
+    SweepVariation,
+    _set_nested_value,
+)
 from aiperf.orchestrator.aggregation.sweep import OptimizationDirection
 from aiperf.orchestrator.search_planner._optuna_helpers import (
     _attr_key,
@@ -271,7 +276,7 @@ class OptunaSearchPlanner(SearchPlanner):
 
         variation = SweepVariation(
             index=self._iter,
-            label=f"search_iter_{self._iter:04d}",
+            label=f"{SEARCH_ITER_LABEL_PREFIX}{self._iter:04d}",
             values=values,
         )
         return cfg, variation

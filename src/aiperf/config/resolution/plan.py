@@ -435,6 +435,15 @@ class BenchmarkRun(BaseModel):
         int,
         Field(ge=0, default=0, description="Zero-based trial index."),
     ]
+    trials: Annotated[
+        int,
+        Field(
+            ge=1,
+            default=1,
+            description="Trials planned per variation (BenchmarkPlan.trials). "
+            "Lets per-run consumers tell a repeated trial from a single run.",
+        ),
+    ]
     artifact_dir: Path = Field(description="Directory for this run's artifacts.")
     label: str = Field(default="", description="Human-readable run label.")
     cli_command: str | None = Field(

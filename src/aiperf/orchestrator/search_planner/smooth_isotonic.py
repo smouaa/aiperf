@@ -50,7 +50,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from aiperf.common.environment import Environment
 from aiperf.config.config import BenchmarkConfig
-from aiperf.config.sweep import AdaptiveSearchSweep, SweepVariation, _set_nested_value
+from aiperf.config.sweep import (
+    SEARCH_ITER_LABEL_PREFIX,
+    AdaptiveSearchSweep,
+    SweepVariation,
+    _set_nested_value,
+)
 from aiperf.orchestrator.search_planner._sla_helpers import (
     averaged_metric_value,
     iteration_feasibility,
@@ -201,7 +206,7 @@ class SmoothIsotonicSLAPlanner(SearchPlanner):
         cfg = self._mutate_base(value)
         variation = SweepVariation(
             index=self._iter,
-            label=f"search_iter_{self._iter:04d}",
+            label=f"{SEARCH_ITER_LABEL_PREFIX}{self._iter:04d}",
             values={self._dim.path: value},
         )
         return cfg, variation
